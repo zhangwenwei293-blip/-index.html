@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>波场分分彩开奖记录系统 - 三方案版 (Vercel部署版)</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+/* 样式部分与您提供的原始文件完全一致，此处已省略以节省篇幅 */
+/* 请直接使用您原文件中的全部CSS样式 */
+:root { --primary: #4a6bdf; --warning: #ffc107; --dark: #343a40; --success: #28a745; --danger: #dc3545; --info: #17a2b8; }
+* { box-sizing: border-box; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+body { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); margin: 0; padding: 20px; min-height: 100vh; }
+/* ... 其余所有样式保持不变 ... */
+</style>
+</head>
+<body>
+<div class="container">
+    <!-- 页面结构部分与您提供的原始文件完全一致 -->
+    <div class="header"><h1>波场分分彩开奖记录系统 - 三方案版 (Vercel部署版)</h1><p>本地存储 | 优化后台运行 | 实时图表 | 三套策略</p></div>
+    <div class="number-selector"><h3>选择标黄数字</h3><div class="number-buttons">
+        <button class="num-btn" data-num="0">0</button><button class="num-btn" data-num="1">1</button><button class="num-btn" data-num="2">2</button><button class="num-btn" data-num="3">3</button>
+        <button class="num-btn active" data-num="4">4</button><button class="num-btn" data-num="5">5</button><button class="num-btn" data-num="6">6</button><button class="num-btn" data-num="7">7</button>
+        <button class="num-btn" data-num="8">8</button><button class="num-btn" data-num="9">9</button><button class="num-btn tail" data-num="tail">尾数</button>
+    </div></div>
+    <div class="status-bar">
+        <div><span class="status-indicator stopped" id="statusIndicator"></span><span id="statusText">自动获取已停止</span></div>
+        <div>当前记录: <strong id="totalRecords">0</strong> 期</div>
+        <div>当前标黄: <strong id="currentTarget">数字4</strong></div>
+        <div>当前方案: <strong id="currentScheme">方案一</strong></div>
+        <div>上次更新: <strong id="lastUpdate">--</strong></div>
+    </div>
+    <div class="control-panel">
+        <button id="startBtn" class="btn btn-success">开始自动获取</button>
+        <button id="stopBtn" class="btn btn-danger" disabled>停止</button>
+        <button id="fetchOnceBtn" class="btn btn-primary">获取一次</button>
+        <button id="clearBtn" class="btn btn-warning">清空记录</button>
+        <button id="exportBtn" class="btn btn-primary">导出数据</button>
+        <div class="file-input-wrapper"><button class="btn btn-primary">导入数据</button><input type="file" id="importBtn" accept=".json"></div>
+        <div class="scheme-selector">
+            <label for="schemeSelect">投注方案:</label>
+            <select id="schemeSelect">
+                <option value="1">方案一 (3期不含→等3期)</option>
+                <option value="2">方案二 (4期不含→等4期)</option>
+                <option value="3">方案三 (5期不含→等5期)</option>
+                <option value="4">方案四 (6期不含→等6期)</option>
+            </select>
+        </div>
+    </div>
+    <div class="stats-bar"><span>当前显示: <span id="displayCount">0</span> 期</span><span>标记规则: <span id="displayTarget">数字4</span>标黄</span><span>投注方案: <span id="displayScheme">方案一</span></span></div>
+    <div class="charts-container">
+        <div class="chart-box"><div class="chart-title">总盈利浮动曲线图</div><div class="chart-wrapper"><canvas id="profitChart"></canvas></div></div>
+        <div class="chart-box"><div class="chart-title">累计统计公式结果曲线图</div><div class="chart-wrapper"><canvas id="formulaChart"></canvas></div></div>
+    </div>
+    <div class="data-list" id="dataListContainer"><div class="loading">点击"开始自动获取"或"获取一次"开始记录数据</div></div>
+    <div class="legend"><div class="legend-item"><div class="legend-color legend-highlight"></div><span id="legendTarget">数字4</span></div></div>
+</div>
+<script>
+// 配置
+const CONFIG = {
+    API_URL: 'https://qqtj666.com/api/trial/draw-result?code=tronbhffc&rows=1',
+    MAX_RECORDS: 43200,
+    AUTO_FETCH_INTERVAL: 10000, // 10秒
+    STORAGE_KEY: 'lottery_data_v2',
+    TARGET_KEY: 'lottery_target_v2',
+    SCHEME_KEY: 'lottery_scheme_v2'
+};
+let drawData = [], autoFetchTimer = null, profitChart = null, formulaChart = null;
+let currentTarget = '4', isTailMode = false, currentScheme = '1';
+
+// 三种投注方案的完整配置 (保持不变)
+const BETTING_SCHEMES = {
+    '1': { name: '方案一', desc: '方案一：连续3期不含触发，触发后3期内出现标黄则开始投注', triggerCondition: 3, waitPeriods: 3, betSequence: [10, 30, 70],
+        profitTable: { 10: {1: 9.8, 2: 29.6, 3: 49.4, 4: 69.2, 5: 89}, 30: {1: 29.4, 2: 88.8, 3: 148.2, 4: 207.6, 5: 267}, 70: {1: 68.6, 2: 207.2, 3: 345.8, 4: 484.4, 5: 623} } },
+    '2': { name: '方案二', desc: '方案二：连续4期不含触发，触发后4期内出现标黄则开始投注', triggerCondition: 4, waitPeriods: 4, betSequence: [10, 30, 70, 150],
+        profitTable: { 10: {1: 9.8, 2: 29.6, 3: 49.4, 4: 69.2, 5: 89}, 30: {1: 29.4, 2: 88.8, 3: 148.2, 4: 207.6, 5: 267}, 70: {1: 68.6, 2: 207.2, 3: 345.8, 4: 484.4, 5: 623}, 150: {1: 147, 2: 444, 3: 741, 4: 1038, 5: 1335} } },
+    '3': { name: '方案三', desc: '方案三：连续5期不含触发，触发后5期内出现标黄则开始投注', triggerCondition: 5, waitPeriods: 5, betSequence: [10, 30, 70, 150, 310],
+        profitTable: { 10: {1: 9.8, 2: 29.6, 3: 49.4, 4: 69.2, 5: 89}, 30: {1: 29.4, 2: 88.8, 3: 148.2, 4: 207.6, 5: 267}, 70: {1: 68.6, 2: 207.2, 3: 345.8, 4: 484.4, 5: 623}, 150: {1: 147, 2: 444, 3: 741, 4: 1038, 5: 1335}, 310: {1: 303.8, 2: 917.6, 3: 1531.4, 4: 2145.2, 5: 2759} } },
+    '4': { name: '方案四', desc: '方案四：连续6期不含触发，触发后6期内出现标黄则开始投注', triggerCondition: 6, waitPeriods: 6, betSequence: [10, 30, 70, 150, 310, 640],
+        profitTable: { 10: {1: 9.8, 2: 29.6, 3: 49.4, 4: 69.2, 5: 89}, 30: {1: 29.4, 2: 88.8, 3: 148.2, 4: 207.6, 5: 267}, 70: {1: 68.6, 2: 207.2, 3: 345.8, 4: 484.4, 5: 623}, 150: {1: 147, 2: 444, 3: 741, 4: 1038, 5: 1335}, 310: {1: 303.8, 2: 917.6, 3: 1531.4, 4: 2145.2, 5: 2759}, 640: {1: 627.2, 2: 1894.4, 3: 3161.4, 4: 4428.8, 5: 5696} } }
+};
+// 工具函数
+function showToast(m,t){const e=document.querySelector('.toast');if(e)e.remove();const d=document.createElement('div');d.className='toast '+t;d.textContent=m;document.body.appendChild(d);setTimeout(()=>d.remove(),3000);}
+function getTargetDisplay(){return isTailMode?'期号尾数':'数字'+currentTarget;}
+function getTargetNumber(d){return isTailMode?d.issue.slice(-1):currentTarget;}
+function saveData(){ try{ localStorage.setItem(CONFIG.STORAGE_KEY,JSON.stringify(drawData)); localStorage.setItem(CONFIG.TARGET_KEY,JSON.stringify({target:currentTarget,isTail:isTailMode})); localStorage.setItem(CONFIG.SCHEME_KEY, currentScheme); }catch(e){} }
+function loadData(){ try{ const d=localStorage.getItem(CONFIG.STORAGE_KEY),t=localStorage.getItem(CONFIG.TARGET_KEY),s=localStorage.getItem(CONFIG.SCHEME_KEY); if(d)drawData=JSON.parse(d); if(t){const p=JSON.parse(t);currentTarget=p.target||'4';isTailMode=p.isTail||false;updateTargetUI();} if(s){currentScheme=s;updateSchemeUI();} }catch(e){drawData=[];} }
+function updateTargetUI(){
+    document.querySelectorAll('.num-btn').forEach(b=>{b.classList.remove('active');if(isTailMode&&b.dataset.num==='tail')b.classList.add('active');else if(!isTailMode&&b.dataset.num===currentTarget)b.classList.add('active');});
+    const d=getTargetDisplay();['currentTarget','ruleTarget','formulaTarget','displayTarget','legendTarget'].forEach(id=>{const el=document.getElementById(id);if(el)el.textContent=d;});
+}
+function updateSchemeUI(){
+    const scheme=BETTING_SCHEMES[currentScheme];
+    document.getElementById('schemeSelect').value=currentScheme;
+    document.getElementById('currentScheme').textContent=scheme.name;
+    document.getElementById('displayScheme').textContent=scheme.name;
+    document.getElementById('strategyDesc').textContent=scheme.desc;
+}
+function setTarget(n){if(n==='tail')isTailMode=true;else{isTailMode=false;currentTarget=n;}saveData();updateTargetUI();updateUI();showToast('已切换到'+getTargetDisplay(),'success');}
+function setScheme(s){ if(s===currentScheme)return; currentScheme=s; saveData(); updateSchemeUI(); updateUI(); showToast('已切换到'+BETTING_SCHEMES[currentScheme].name+'，数据已重新计算','success'); }
+async function fetchData(){
+    try{
+        const r=await fetch(CONFIG.API_URL),j=await r.json();
+        if(j.code===0&&j.data&&j.data.length>0){
+            const nd=j.data[0];
+            if(!drawData.some(i=>i.issue===nd.issue)){
+                drawData.unshift(nd);
+                if(drawData.length>CONFIG.MAX_RECORDS)drawData=drawData.slice(0,CONFIG.MAX_RECORDS);
+                saveData();updateUI();
+                showToast('第 '+nd.issue+' 期已记录','success');return true;
+            }else showToast('当前已是最新数据','info');
+        }else showToast('网络请求数据格式错误','error');
+    }catch(e){showToast('获取失败: '+e.message,'error');}
+    return false;
+}
+// 核心：根据当前方案计算投注状态与盈利
+function calcStats(draws){
+    const scheme = BETTING_SCHEMES[currentScheme];
+    const stats=[];
+    let totalProfit=0, seqProfit=0, seqId=0, isBetting=false, curBetIdx=0;
+    let consNoBet=0, waitTrig=false, waitFollow=false, startNext=false, consNoCond=0, followCnt=0;
+    let finalSeqProfit = 0;
+    for(let i=0;i<draws.length;i++){
+        const d=draws[i];
+        const has=d.hasHighlight;
+        const hc=d.highlightCount||0;
+        const profitStart=totalProfit+(isBetting?seqProfit:0);
+        let pp=0;
+        let s={isBetting:false,betAmount:0,profit:0,cumulativeProfitUntilThis:0,currentSequenceProfit:0,sequenceId:seqId,status:'等待开始条件'};
+        let seqEnding = false;
+        if(startNext){
+            isBetting=true;
+            curBetIdx=0;
+            seqProfit=0;
+            consNoBet=0;
+            startNext=false;
+            waitTrig=false;
+            waitFollow=false;
+            seqId++;
+            s.status='开始投注！';
+            s.isBetting=true;
+            s.betAmount=scheme.betSequence[curBetIdx];
+            s.sequenceId=seqId;
+        }
+        if(!has){
+            consNoCond++;
+            if(isBetting) consNoBet++;
+        } else {
+            if(!isBetting){
+                if(consNoCond >= scheme.triggerCondition && !waitTrig){
+                    waitTrig=true;
+                    s.status='已连续'+consNoCond+'期不含，等待触发期';
+                }
+                if(waitTrig){
+                    waitTrig=false;
+                    waitFollow=true;
+                    followCnt=0;
+                    s.status='触发期出现，等待后续'+scheme.waitPeriods+'期内再次出现含标黄期数';
+                } else if(waitFollow){
+                    followCnt++;
+                    if(followCnt <= scheme.waitPeriods){
+                        if(has){
+                            startNext=true;
+                            waitFollow=false;
+                            followCnt=0;
+                            s.status='触发期后'+followCnt+'期内再次出现含标黄期数，下一期开始投注';
+                        } else {
+                            s.status='触发期后第'+followCnt+'期，不含标黄，继续等待';
+                        }
+                    } else {
+                        waitFollow=false;
+                        followCnt=0;
+                        s.status=scheme.waitPeriods+'期内未再次出现含标黄期数，重置等待';
+                    }
+                }
+            }
+            consNoCond=0;
+            if(isBetting) consNoBet=0;
+        }
+        if(isBetting){
+            s.isBetting=true;
+            s.betAmount=scheme.betSequence[curBetIdx];
+            s.sequenceId=seqId;
+            if(has){
+                if(hc>=1 && hc<=5){
+                    pp = scheme.profitTable[scheme.betSequence[curBetIdx]][hc] || 0;
+                }
+                s.status='投注中 - 盈利';
+                curBetIdx = 0;
+            } else {
+                pp = -scheme.betSequence[curBetIdx];
+                s.status='投注中 - 亏损';
+                curBetIdx = (curBetIdx + 1) % scheme.betSequence.length;
+                if(consNoBet >= scheme.betSequence.length){
+                    seqEnding = true;
+                    finalSeqProfit = seqProfit + pp;
+                    s.status='连续'+scheme.betSequence.length+'期不含，序列结束';
+                    isBetting=false;
+                    totalProfit += finalSeqProfit;
+                    if(consNoCond >= scheme.triggerCondition && !waitTrig && !waitFollow){
+                        waitTrig=true;
+                        s.status += '，已满足连续'+scheme.triggerCondition+'期不含条件，等待触发期';
+                    }
+                }
+            }
+            if(isBetting && !seqEnding) {
+                seqProfit += pp;
+            }
+            s.currentSequenceProfit = seqEnding ? finalSeqProfit : seqProfit;
+        }
+        s.cumulativeProfitUntilThis = profitStart + pp;
+        s.profit = pp;
+        stats.push(s);
+    }
+    return{stats,totalProfit};
+}
+function updateCharts(pd,fd,lb){
+    const pc=document.getElementById('profitChart')?.getContext('2d'),fc=document.getElementById('formulaChart')?.getContext('2d');
+    if(!pc || !fc) return;
+    if(profitChart)profitChart.destroy();
+    if(formulaChart)formulaChart.destroy();
+    profitChart=new Chart(pc,{type:'line',data:{labels:lb,datasets:[{label:'总盈利 (元)',data:pd,borderColor:'rgba(75,192,192,1)',backgroundColor:'rgba(75,192,192,0.2)',borderWidth:2,fill:true,tension:0.1}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:true}},scales:{x:{title:{display:true,text:'开奖期数'},ticks:{maxTicksLimit:10}},y:{title:{display:true,text:'累计总盈利 (元)'},beginAtZero:true}}}});
+    formulaChart=new Chart(fc,{type:'line',data:{labels:lb,datasets:[{label:'公式结果',data:fd,borderColor:'rgba(255,99,132,1)',backgroundColor:'rgba(255,99,132,0.2)',borderWidth:2,fill:true,tension:0.1}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:true}},scales:{x:{title:{display:true,text:'开奖期数'},ticks:{maxTicksLimit:10}},y:{title:{display:true,text:'公式计算结果'}}}}});
+}
+function renderList(){
+    const c=document.getElementById('dataListContainer');
+    if(!c) return;
+    document.getElementById('displayCount').textContent=drawData.length;
+    document.getElementById('totalRecords').textContent=drawData.length;
+    if(drawData.length===0){c.innerHTML='<div class="loading">暂无数据，点击"开始自动获取"或"获取一次"开始记录</div>';updateCharts([],[],[]);return;}
+    let html='';let cw=0,cwo=0;
+    const rev=drawData.slice().reverse(),res=[];
+    rev.forEach(d=>{
+        const ns=d.drawResult.split(','),tn=getTargetNumber(d);
+        let has=false,hc=0;
+        ns.forEach(n=>{if(n===tn){has=true;hc++;}});
+        if(has)cw++;else cwo++;
+        res.push({issue:d.issue,drawTime:d.drawTime,numbers:ns,targetNum:tn,hasHighlight:has,highlightCount:hc,cumulativeWith:cw,cumulativeWithout:cwo,calculationResult:((cw+cwo)*0.409)-cw});
+    });
+    const br=calcStats(res),bs=br.stats;
+    const cpd=[],cfd=[],clb=[];
+    res.forEach((r,i)=>{cpd.push(bs[i].cumulativeProfitUntilThis);cfd.push(r.calculationResult);clb.push(r.issue);});
+    updateCharts(cpd,cfd,clb);
+    res.reverse().forEach((r,i)=>{
+        const b=bs[bs.length-1-i];
+        html+='<div class="data-item"><div class="issue-info"><span class="issue-number">第 '+r.issue+' 期</span><span class="draw-time">'+(r.drawTime||'时间未记录')+'</span></div><div class="numbers">';
+        r.numbers.forEach(n=>{const hc=(n===r.targetNum)?'highlight-tail':'';html+='<div class="number '+hc+'">'+n+'</div>';});
+        html+='</div><div class="period-calculation">公式: ('+(r.cumulativeWith+r.cumulativeWithout)+'×0.409 - '+r.cumulativeWith+') = '+r.calculationResult.toFixed(2)+'</div>';
+        let sc='betting-stat ';
+        if(b.isBetting)sc+=b.profit>=0?'profit':'loss';
+        else if(b.status.indexOf('下一期开始投注')!==-1)sc+='start-next';
+        else if(b.status.indexOf('触发期')!==-1)sc+='trigger';
+        else if(b.status.indexOf('等待')!==-1)sc+='waiting';
+        else sc+='not-betting';
+        let st=b.status;
+        if(b.isBetting){
+            st+=' | 注码: '+b.betAmount+'元 | 当期: '+b.profit+'元';
+            st+=' | 序列: '+b.currentSequenceProfit.toFixed(2)+'元';
+        }
+        st+=' | 总盈利: '+b.cumulativeProfitUntilThis.toFixed(2)+'元';
+        html+='<div class="'+sc+'">'+st+'</div></div>';
+    });
+    c.innerHTML=html;
+}
+function updateUI(){renderList();document.getElementById('lastUpdate').textContent=new Date().toLocaleTimeString('zh-CN');}
+
+// ==================== 新增：页面可见性API，优化后台运行 ====================
+function handleVisibilityChange() {
+    if (document.hidden) {
+        // 页面切换到后台或最小化时，可以考虑调整定时器频率或暂停（此处选择继续运行）
+        showToast('页面已切换到后台，定时器仍在运行', 'info');
+    } else {
+        // 页面重新激活，立即更新一次并确保定时器运行
+        if (autoFetchTimer) {
+            fetchData().then(() => { showToast('页面已激活，数据已更新', 'success'); });
+        }
+    }
+}
+// 监听页面可见性变化
+document.addEventListener('visibilitychange', handleVisibilityChange);
+
+// 修改后的定时任务启动/停止函数
+function startAuto(){
+    if(autoFetchTimer) return;
+    fetchData(); // 立即获取一次
+    autoFetchTimer = setInterval(fetchData, CONFIG.AUTO_FETCH_INTERVAL);
+    document.getElementById('startBtn').disabled = true;
+    document.getElementById('stopBtn').disabled = false;
+    document.getElementById('statusIndicator').classList.remove('stopped');
+    document.getElementById('statusText').textContent = '自动获取运行中';
+    showToast('已开始自动获取数据 (页面隐藏时仍可运行)', 'success');
+}
+function stopAuto(){
+    if(autoFetchTimer){
+        clearInterval(autoFetchTimer);
+        autoFetchTimer = null;
+    }
+    document.getElementById('startBtn').disabled = false;
+    document.getElementById('stopBtn').disabled = true;
+    document.getElementById('statusIndicator').classList.add('stopped');
+    document.getElementById('statusText').textContent = '自动获取已停止';
+    showToast('已停止自动获取','info');
+}
+// ==================== 新增结束 ====================
+
+function clearAll(){if(drawData.length===0){showToast('当前已无数据','info');return;}if(confirm('确定要清空当前的 '+drawData.length+' 条记录吗？')){drawData=[];saveData();updateUI();stopAuto();showToast('所有记录已清空','success');}}
+function exportData(){if(drawData.length===0){showToast('暂无数据可导出','error');return;}const ds=JSON.stringify(drawData,null,2),blob=new Blob([ds],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='lottery-'+currentTarget+'-'+new Date().toISOString().slice(0,10)+'.json';a.click();URL.revokeObjectURL(url);showToast('数据已导出','success');}
+function importData(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=function(ev){try{const id=JSON.parse(ev.target.result);if(Array.isArray(id)){drawData=id;if(drawData.length>CONFIG.MAX_RECORDS)drawData=drawData.slice(0,CONFIG.MAX_RECORDS);saveData();updateUI();showToast('成功导入 '+drawData.length+' 条记录','success');}else showToast('数据格式错误','error');}catch(err){showToast('导入失败: '+err.message,'error');}};r.readAsText(f);e.target.value='';}
+
+// 初始化事件监听
+document.getElementById('startBtn').addEventListener('click',startAuto);
+document.getElementById('stopBtn').addEventListener('click',stopAuto);
+document.getElementById('fetchOnceBtn').addEventListener('click',fetchData);
+document.getElementById('clearBtn').addEventListener('click',clearAll);
+document.getElementById('exportBtn').addEventListener('click',exportData);
+document.getElementById('importBtn').addEventListener('change',importData);
+document.querySelectorAll('.num-btn').forEach(b=>b.addEventListener('click',()=>setTarget(b.dataset.num)));
+document.getElementById('schemeSelect').addEventListener('change',(e)=>setScheme(e.target.value));
+
+// 初始化
+loadData();
+updateSchemeUI();
+updateUI();
+
+// 页面关闭前提示
+window.addEventListener('beforeunload', function (e) {
+    if (autoFetchTimer) {
+        e.preventDefault();
+        e.returnValue = '自动获取功能正在运行，关闭页面将会停止。确定要离开吗？';
+    }
+});
+</script>
+</body>
+</html>
